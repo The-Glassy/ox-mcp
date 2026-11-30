@@ -1,5 +1,7 @@
 import { vi } from 'vitest';
 import { DailySendLimit } from '../../src/mail/daily-send-limit.js';
+import { AttachmentStore } from '../../src/mail/attachments.js';
+import type { WatchStatusProvider } from '../../src/tools/tool.js';
 import { ToolRegistry } from '../../src/tools/registry.js';
 import { ConfigResolver } from '../../src/config/config-resolver.js';
 import { configSchema } from '../../src/config/config.schema.js';
@@ -38,6 +40,10 @@ export function makeFakes() {
       listMessages: vi.fn(async () => [{ uid: 1, subject: 's' }]),
       readMessage: vi.fn(async () => originalMessage),
       search: vi.fn(async () => [{ uid: 2 }]),
+      listAttachments: vi.fn(async () => [
+        { partId: '2', filename: 'invoice.pdf', mimeType: 'application/pdf', size: 1000, encodedSize: 1336 },
+      ]),
+      withAttachment: vi.fn(async () => ({ path: '/x/invoice.pdf', filename: 'invoice.pdf', size: 1000 })),
       setFlags: vi.fn(async () => undefined),
       moveMessage: vi.fn(async () => undefined),
       deleteMessage: vi.fn(async () => undefined),
@@ -99,6 +105,8 @@ export function makeRegistry(
   configInput: unknown = { servers: { default: FULL_ACCOUNT_ALL_ENABLED } },
   env: Env = {},
   sendLimit = new DailySendLimit(env, '.'),
+  attachments = new AttachmentStore({ OX_MCP_ATTACHMENT_DIR: '/nonexistent/ox-mcp-test-attachments', ...env }, '/'),
+  watch: WatchStatusProvider = { status: () => ({ mcpl: 'not active', accounts: [] }) },
 ): ToolRegistry {
   const resolver = new ConfigResolver(configSchema.parse(configInput), env);
   return new ToolRegistry(
@@ -111,5 +119,7 @@ export function makeRegistry(
     { forAccount: () => fakes.freeBusy as unknown as FreeBusyClient } as FreeBusyClientFactory,
     silentLogger,
     sendLimit,
+    attachments,
+    watch,
   );
 }

@@ -1,4 +1,5 @@
 import type { ResolvedMailSection } from '../config/config-resolver.js';
+import type { AttachmentInfo } from './attachments.js';
 import type { MailboxClient, MailSenderClient } from './mail-backend.js';
 import type {
   FolderInfo,
@@ -28,6 +29,8 @@ const SPECIAL_FOLDER_NAMES: Record<SpecialFolderKind, string[]> = {
   junk: ['junk', 'spam', 'junk e-mail'],
   archive: ['archive', 'archives'],
 };
+
+const ATTACHMENTS_NEED_IMAP = 'Attachments need the imap mail transport; this account uses ox-api.';
 
 /**
  * Mail backend over the Open-Xchange HTTP API (`/appsuite/api`) — the webmail
@@ -77,6 +80,14 @@ export class OxHttpMailClient implements MailboxClient, MailSenderClient {
     }
     if (!data) return null;
     return toDetail(data);
+  }
+
+  async listAttachments(): Promise<AttachmentInfo[] | null> {
+    throw new Error(ATTACHMENTS_NEED_IMAP);
+  }
+
+  async withAttachment<T>(): Promise<T> {
+    throw new Error(ATTACHMENTS_NEED_IMAP);
   }
 
   async search(

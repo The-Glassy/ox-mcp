@@ -3,6 +3,8 @@ import { simpleParser, type AddressObject } from 'mailparser';
 import type { ResolvedMailSection } from '../config/config-resolver.js';
 import type { AuthProvider } from '../auth/auth-provider.js';
 import { DEFAULT_TIMEOUT_MS } from '../core/http.js';
+import type { Readable } from 'node:stream';
+import { attachmentsFromStructure, type AttachmentInfo, type BodyStructureNode } from './attachments.js';
 
 export type ImapFlowFactory = (options: ImapFlowOptions) => ImapFlow;
 
@@ -115,6 +117,54 @@ export class ImapClient {
           toAddresses: bareAddresses(parsed.to),
           ccAddresses: bareAddresses(parsed.cc),
         };
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  /** Attachments of one message from its BODYSTRUCTURE; null when the UID does not exist. */
+  async listAttachments(folder: string, uid: number): Promise<AttachmentInfo[] | null> {
+    return this.withConnection(async (client) => {
+      const lock = await client.getMailboxLock(folder, { readOnly: true });
+      try {
+        const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+        if (!msg) return null;
+        return attachmentsFromStructure(msg.bodyStructure as BodyStructureNode | undefined);
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  /**
+   * Stream one attachment part to `sink`. The mailbox is opened read-only
+   * (EXAMINE) and parts are fetched with BODY.PEEK, so \Seen never changes.
+   * `check` runs on the listed part before any content is fetched.
+   */
+  async withAttachment<T>(
+    folder: string,
+    uid: number,
+    partId: string,
+    check: (info: AttachmentInfo) => void,
+    sink: (info: AttachmentInfo, content: Readable) => Promise<T>,
+  ): Promise<T> {
+    return this.withConnection(async (client) => {
+      const lock = await client.getMailboxLock(folder, { readOnly: true });
+      try {
+        const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+        if (!msg) throw new Error(`No message with UID ${uid} in ${folder}.`);
+        const parts = attachmentsFromStructure(msg.bodyStructure as BodyStructureNode | undefined);
+        const info = parts.find((p) => p.partId === partId);
+        if (!info) {
+          throw new Error(
+            `UID ${uid} has no attachment part "${partId}". Attachments: ${parts.map((p) => p.partId).join(', ') || '(none)'}`,
+          );
+        }
+        check(info);
+        const { content } = await client.download(String(uid), partId, { uid: true });
+        if (!content) throw new Error(`Could not fetch part ${partId} of UID ${uid}.`);
+        return await sink(info, content);
       } finally {
         lock.release();
       }
@@ -269,22 +319,7 @@ export class ImapClient {
 
   private async withConnection<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
     const auth = await this.authProvider.getImapAuth();
-    const client = this.flowFactory({
-      host: this.section.imap.host,
-      port: this.section.imap.port,
-      secure: this.section.imap.secure,
-      ...(this.section.imap.servername ? {
-        servername: this.section.imap.servername,
-        doSTARTTLS: !this.section.imap.secure,
-      } : {}),
-      auth,
-      logger: false,
-      // Bound the connect handshake and per-command idle so a stalled server
-      // cannot hang the MCP session indefinitely.
-      connectionTimeout: this.timeoutMs,
-      greetingTimeout: this.timeoutMs,
-      socketTimeout: this.timeoutMs,
-    });
+    const client = this.flowFactory(imapFlowOptions(this.section, auth, this.timeoutMs));
     await client.connect();
     try {
       return await fn(client);
@@ -292,6 +327,30 @@ export class ImapClient {
       await client.logout().catch(() => undefined);
     }
   }
+}
+
+/** Connection options shared by tool connections and the inbox watcher. */
+export function imapFlowOptions(
+  section: ResolvedMailSection,
+  auth: ImapFlowOptions['auth'],
+  timeoutMs: number,
+): ImapFlowOptions {
+  return {
+    host: section.imap.host,
+    port: section.imap.port,
+    secure: section.imap.secure,
+    ...(section.imap.servername ? {
+      servername: section.imap.servername,
+      doSTARTTLS: !section.imap.secure,
+    } : {}),
+    auth,
+    logger: false,
+    // Bound the connect handshake and per-command idle so a stalled server
+    // cannot hang the MCP session indefinitely.
+    connectionTimeout: timeoutMs,
+    greetingTimeout: timeoutMs,
+    socketTimeout: timeoutMs,
+  };
 }
 
 type Envelope = {

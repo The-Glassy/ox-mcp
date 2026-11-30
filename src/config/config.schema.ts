@@ -93,6 +93,26 @@ const sectionBase = {
 };
 
 export const MAIL_TRANSPORTS = ['imap', 'ox-api'] as const;
+
+export const WAKE_MODES = ['all', 'none', 'rules'] as const;
+export type WakeMode = (typeof WAKE_MODES)[number];
+
+/**
+ * New-mail watcher (MCPL push events). Only runs when the host negotiates MCPL
+ * and grants the `ox.inbox` feature set. `wake` decides the `ox:wake` /
+ * `ox:quiet` tag that the host's gate rules act on.
+ */
+const watchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    folder: z.string().min(1).optional(),
+    wake: z.enum(WAKE_MODES).optional(),
+    wakeFromDomains: z.array(z.string().min(1)).optional(),
+    wakeSubjectRegex: z.string().min(1).optional(),
+    pollSeconds: z.number().int().min(30).max(3600).optional(),
+  })
+  .strict();
+export type RawWatch = z.infer<typeof watchSchema>;
 export type MailTransport = (typeof MAIL_TRANSPORTS)[number];
 
 /**
@@ -106,6 +126,7 @@ const mailSectionSchema = z.object({
   transport: z.enum(MAIL_TRANSPORTS).default('ox-api'),
   imap: endpointSchema.optional(),
   smtp: endpointSchema.optional(),
+  watch: watchSchema.optional(),
 });
 const davSectionSchema = z.object(sectionBase);
 
@@ -196,6 +217,19 @@ export function buildJsonSchema(): unknown {
     if (group === 'mail') {
       properties.imap = { ...endpointProps, description: 'Optional IMAP endpoint override (default: server:993).' };
       properties.smtp = { ...endpointProps, description: 'Optional SMTP endpoint override (default: server:465).' };
+      properties.watch = {
+        type: 'object',
+        description:
+          'New-mail push events (MCPL only). Env OX_MCP_[<ID>_]MAIL_WATCH_<FIELD> overrides each field.',
+        properties: {
+          enabled: { type: 'boolean', description: 'Watch this mailbox when the host grants ox.inbox (default true).' },
+          folder: { type: 'string', description: 'Folder to watch (default INBOX).' },
+          wake: { enum: [...WAKE_MODES], description: 'Tag events ox:wake (all), ox:quiet (none) or by rules (default all).' },
+          wakeFromDomains: { type: 'array', items: { type: 'string' }, description: 'rules: sender domains that wake.' },
+          wakeSubjectRegex: { type: 'string', description: 'rules: case-insensitive subject regex that wakes.' },
+          pollSeconds: { type: 'integer', description: 'Catch-up scan interval, 30-3600 (default 300).' },
+        },
+      };
     }
     sectionProps[group] = {
       type: 'object',
