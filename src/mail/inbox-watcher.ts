@@ -393,6 +393,7 @@ export class InboxWatcher {
           const event = this.state.pending[0];
           await this.options.deliver(event);
           this.delivered++;
+          this.log('info', `event ${event.eventId} accepted by the host`);
           this.deliveryFailures = 0;
           await this.update((state) => ({ ...state, pending: state.pending.filter((e) => e.eventId !== event.eventId) }));
         }
