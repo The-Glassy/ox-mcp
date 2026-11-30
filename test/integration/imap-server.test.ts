@@ -249,7 +249,7 @@ describe.skipIf(!target)(`IMAP integration (${target ?? 'skipped: set OX_MCP_IT_
     await until(() => ox.events.length === 1);
     const [event] = ox.events as { tags: string[]; origin: Msg; payload: { content: { text: string }[] } }[];
     expect(event.tags).toEqual(
-      expect.arrayContaining(['ox:new-mail', 'ox:wake', 'ox:account:office', 'ox:has-attachments', 'ox:from-domain:aver.sk']),
+      expect.arrayContaining(['ox:new-mail', 'ox:account:office', 'ox:has-attachments', 'ox:from-domain:aver.sk', 'ox:from:kapitan@aver.sk']),
     );
     expect(event.origin).toMatchObject({
       account: 'office',

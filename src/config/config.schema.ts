@@ -94,21 +94,15 @@ const sectionBase = {
 
 export const MAIL_TRANSPORTS = ['imap', 'ox-api'] as const;
 
-export const WAKE_MODES = ['all', 'none', 'rules'] as const;
-export type WakeMode = (typeof WAKE_MODES)[number];
-
 /**
  * New-mail watcher (MCPL push events). Only runs when the host negotiates MCPL
- * and grants the `ox.inbox` feature set. `wake` decides the `ox:wake` /
- * `ox:quiet` tag that the host's gate rules act on.
+ * and grants the `ox.inbox` feature set. It never filters: every new message
+ * is one event, and the host's gate rules decide what wakes the agent.
  */
 const watchSchema = z
   .object({
     enabled: z.boolean().optional(),
     folder: z.string().min(1).optional(),
-    wake: z.enum(WAKE_MODES).optional(),
-    wakeFromDomains: z.array(z.string().min(1)).optional(),
-    wakeSubjectRegex: z.string().min(1).optional(),
     pollSeconds: z.number().int().min(30).max(3600).optional(),
   })
   .strict();
@@ -224,9 +218,6 @@ export function buildJsonSchema(): unknown {
         properties: {
           enabled: { type: 'boolean', description: 'Watch this mailbox when the host grants ox.inbox (default true).' },
           folder: { type: 'string', description: 'Folder to watch (default INBOX).' },
-          wake: { enum: [...WAKE_MODES], description: 'Tag events ox:wake (all), ox:quiet (none) or by rules (default all).' },
-          wakeFromDomains: { type: 'array', items: { type: 'string' }, description: 'rules: sender domains that wake.' },
-          wakeSubjectRegex: { type: 'string', description: 'rules: case-insensitive subject regex that wakes.' },
           pollSeconds: { type: 'integer', description: 'Catch-up scan interval, 30-3600 (default 300).' },
         },
       };

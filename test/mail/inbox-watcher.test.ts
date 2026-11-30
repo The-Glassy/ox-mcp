@@ -163,7 +163,7 @@ describe('InboxWatcher', () => {
       featureSet: 'ox.inbox',
       eventId: 'ox:office:INBOX:100:3',
       timestamp: '2026-11-30T10:00:00.000Z',
-      tags: ['ox:new-mail', 'ox:wake', 'ox:account:office', 'ox:has-attachments', 'ox:from-domain:aver.sk'],
+      tags: ['ox:new-mail', 'ox:account:office', 'ox:has-attachments', 'ox:from-domain:aver.sk', 'ox:from:kapitan@aver.sk'],
       origin: {
         account: 'office',
         mailbox: 'office@aver.sk',
@@ -175,7 +175,6 @@ describe('InboxWatcher', () => {
         size: 2048,
         hasAttachments: true,
         attachmentCount: 1,
-        wake: true,
       },
     });
     expect(event.payload.content[0].text).toContain('Subject: Faktúra 12');
@@ -266,33 +265,38 @@ describe('InboxWatcher', () => {
     await until(() => w.status().mode === 'poll');
   });
 
-  it('tags by the wake rules', async () => {
-    const w = makeWatcher(watchConfig({ wake: 'rules', wakeFromDomains: ['aver.sk'], wakeSubjectRegex: 'invoice' }));
+  it('announces every message, unfiltered, with sender tags for the host gate', async () => {
+    const w = makeWatcher();
     await w.start();
     await until(() => w.status().mode === 'idle');
-    server.add({ from: 'a@aver.sk', subject: 'hi' });
-    server.add({ from: 'b@other.com', subject: 'Your invoice' });
-    server.add({ from: 'c@other.com', subject: 'newsletter' });
-    await until(() => delivered.length === 3);
-    expect(delivered.map((e) => [e.origin.uid, e.origin.wake, e.tags[1]])).toEqual([
-      [1, true, 'ox:wake'],
-      [2, true, 'ox:wake'],
-      [3, false, 'ox:quiet'],
+    server.add({ from: 'Kapitan@Aver.SK', subject: 'hi' });
+    server.add({ from: 'b@other.com', subject: 'Your invoice', attachment: true });
+    server.add({ from: 'newsletter@spam.example', subject: 'newsletter' });
+    server.add({ from: 'odd sender@x', subject: 'no clean address' });
+    await until(() => delivered.length === 4);
+    expect(delivered.map((e) => [e.origin.uid, e.tags])).toEqual([
+      [1, ['ox:new-mail', 'ox:account:office', 'ox:from-domain:aver.sk', 'ox:from:kapitan@aver.sk']],
+      [2, ['ox:new-mail', 'ox:account:office', 'ox:has-attachments', 'ox:from-domain:other.com', 'ox:from:b@other.com']],
+      [3, ['ox:new-mail', 'ox:account:office', 'ox:from-domain:spam.example', 'ox:from:newsletter@spam.example']],
+      [4, ['ox:new-mail', 'ox:account:office', 'ox:from-domain:x']],
     ]);
+    expect(delivered.every((e) => !e.tags.some((t) => /^ox:(wake|quiet)$/.test(t)) && !('wake' in e.origin))).toBe(true);
+    expect(delivered[1].payload.content[0].text).toContain('Subject: Your invoice');
+    expect(delivered[1].origin).toMatchObject({ subject: 'Your invoice', fromAddress: 'b@other.com', hasAttachments: true, attachmentCount: 1 });
   });
 
   it('announces at most the newest MAX_CATCH_UP after an outage, plus one summary', async () => {
-    const w = makeWatcher(watchConfig({ wake: 'none' }));
+    const w = makeWatcher();
     await w.start();
     await until(() => w.status().mode === 'idle');
     await w.stop();
     for (let i = 0; i < MAX_CATCH_UP + 5; i++) server.messages.push({ uid: i + 1, from: 'a@x.sk', subject: `m${i}` });
-    const again = makeWatcher(watchConfig({ wake: 'none' }));
+    const again = makeWatcher();
     await again.start();
     await until(() => delivered.length === MAX_CATCH_UP + 1);
     expect(delivered[0]).toMatchObject({
       eventId: 'ox:office:INBOX:100:1-5',
-      tags: ['ox:new-mail', 'ox:catch-up', 'ox:quiet', 'ox:account:office'],
+      tags: ['ox:new-mail', 'ox:catch-up', 'ox:account:office'],
       origin: { count: 5, firstUid: 1, lastUid: 5 },
     });
     expect(delivered[1].origin.uid).toBe(6);
