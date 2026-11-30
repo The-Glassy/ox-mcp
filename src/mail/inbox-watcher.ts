@@ -5,7 +5,7 @@ import type { ImapFlow, ImapFlowOptions } from 'imapflow';
 import { z } from 'zod';
 import type { Logger } from '../core/logger.js';
 import { attachmentsFromStructure, safeSegment, type BodyStructureNode } from './attachments.js';
-import { describeWatch, shouldWake, type WatchConfig } from './watch-config.js';
+import { describeWatch, type WatchConfig } from './watch-config.js';
 
 export const FEATURE_SET = 'ox.inbox';
 export const NEW_MAIL_TAG = 'ox:new-mail';
@@ -16,6 +16,9 @@ const MAX_PENDING_AGE_MS = 7 * 24 * 3600 * 1000;
 const MAX_IDLE_MS = 4 * 60 * 1000;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
 const FETCH_BATCH = 50;
+/** Sender values that go into tags: lower-case, no spaces or glob characters. */
+const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+const ADDRESS = /^[a-z0-9._%+'=-]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
 export interface PushEventParams {
   featureSet: string;
@@ -317,14 +320,15 @@ export class InboxWatcher {
     const subject = clean(msg.envelope?.subject ?? '', 300) || '(no subject)';
     const date = isoOrNull(msg.envelope?.date) ?? isoOrNull(msg.internalDate);
     const attachments = attachmentsFromStructure(msg.bodyStructure as BodyStructureNode | undefined);
-    const wake = shouldWake(config, fromAddress, subject);
-    const domain = fromAddress?.split('@').pop()?.toLowerCase();
+    // Tags only describe the message; the host's gate rules decide what wakes the agent.
+    const address = fromAddress?.toLowerCase();
+    const domain = address?.split('@').pop();
     const tags = [
       NEW_MAIL_TAG,
-      wake ? 'ox:wake' : 'ox:quiet',
       `ox:account:${accountId}`,
       ...(attachments.length ? ['ox:has-attachments'] : []),
-      ...(domain && /^[a-z0-9.-]+$/.test(domain) ? [`ox:from-domain:${domain}`] : []),
+      ...(domain && DOMAIN.test(domain) ? [`ox:from-domain:${domain}`] : []),
+      ...(address && ADDRESS.test(address) ? [`ox:from:${address}`] : []),
     ];
     const size = msg.size ?? 0;
     const lines = [
@@ -354,7 +358,6 @@ export class InboxWatcher {
         size,
         hasAttachments: attachments.length > 0,
         attachmentCount: attachments.length,
-        wake,
       },
       payload: { content: [{ type: 'text', text: lines.join('\n') }] },
     };
@@ -362,13 +365,12 @@ export class InboxWatcher {
 
   private summaryEvent(uidValidity: string, firstUid: number, lastUid: number, count: number): PushEventParams {
     const { accountId, mailbox, config } = this.options;
-    const wake = config.wake === 'all';
     return {
       featureSet: FEATURE_SET,
       eventId: `ox:${accountId}:${config.folder}:${uidValidity}:${firstUid}-${lastUid}`,
       timestamp: new Date(this.now()).toISOString(),
-      tags: [NEW_MAIL_TAG, 'ox:catch-up', wake ? 'ox:wake' : 'ox:quiet', `ox:account:${accountId}`],
-      origin: { server: 'ox-mcp', account: accountId, mailbox, folder: config.folder, uidValidity, firstUid, lastUid, count, wake },
+      tags: [NEW_MAIL_TAG, 'ox:catch-up', `ox:account:${accountId}`],
+      origin: { server: 'ox-mcp', account: accountId, mailbox, folder: config.folder, uidValidity, firstUid, lastUid, count },
       payload: {
         content: [
           {

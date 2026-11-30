@@ -10,21 +10,21 @@ import { FEATURE_SET, InboxWatcher, type Deliver } from './inbox-watcher.js';
 import { resolveWatchConfig, type WatchConfig } from './watch-config.js';
 
 /** Tag ontology offered to the host with the `ox.inbox` feature set (advisory only). */
+/**
+ * Tag ontology offered to the host with the `ox.inbox` feature set. ox-mcp never
+ * filters or suggests wake behaviour: every new message is one event and the
+ * host's gate rules decide. The tag names are stable (gate rules depend on them).
+ */
 export const TAG_ONTOLOGY = {
   open: true,
   tags: {
-    'ox:new-mail': { desc: 'A new message arrived in a watched mail folder' },
-    'ox:wake': { desc: "The mailbox's wake setting says this message should wake the agent" },
-    'ox:quiet': { desc: "The mailbox's wake setting says this message should not wake the agent" },
-    'ox:catch-up': { desc: 'Summary of older new messages after the watcher was offline' },
-    'ox:has-attachments': { desc: 'The message has attachments (see email_list_attachments)' },
+    'ox:new-mail': { desc: 'A new message arrived in a watched mail folder (every new message, unfiltered)' },
     'ox:account:*': { desc: 'ox-mcp server id of the mailbox, e.g. ox:account:office' },
-    'ox:from-domain:*': { desc: "Sender's domain, e.g. ox:from-domain:example.com" },
+    'ox:from-domain:*': { desc: "Sender's domain, lower-case, e.g. ox:from-domain:example.com" },
+    'ox:from:*': { desc: "Sender's address, lower-case, e.g. ox:from:billing@example.com" },
+    'ox:has-attachments': { desc: 'The message has attachments (see email_list_attachments)' },
+    'ox:catch-up': { desc: 'Summary of older new messages after the watcher was offline' },
   },
-  suggestedTreatment: [
-    { tagsAll: ['ox:new-mail', 'ox:wake'], behavior: 'immediate', rationale: 'The mailbox is set to wake for this message.' },
-    { tagsAll: ['ox:new-mail', 'ox:quiet'], behavior: 'mute', rationale: 'Seen as context next time; no wake.' },
-  ],
 };
 
 export const MANIFEST = {

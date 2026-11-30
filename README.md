@@ -80,13 +80,16 @@ Tools are grouped by protocol domain. A group's tools appear only when enabled, 
 ox-mcp also speaks [MCPL](https://github.com/anima-research/mcpl) 0.5, the MCP extension used by Connectome. When the client's `initialize` includes `capabilities.experimental.mcpl`, ox-mcp advertises the `ox.inbox` feature set (`uses: ["pushEvents"]`). Once the host grants it in `featureSets/update`, each watched mailbox gets its own read-only IMAP connection that waits with IDLE and sends one `push/event` per new message. With a plain MCP client, ox-mcp does none of this and behaves as before.
 
 - **Event content.** An event carries `account`, `mailbox`, `folder`, `uid`, `uidValidity`, `from`, `subject`, `date`, `size`, `hasAttachments` and `attachmentCount` in `origin`, plus a short text. It never includes the body. Its `eventId` is `ox:<account>:<folder>:<uidvalidity>:<uid>`, so the host drops duplicates.
-- **Tags.** `ox:new-mail`, `ox:wake` or `ox:quiet`, `ox:account:<id>`, `ox:has-attachments`, and `ox:from-domain:<domain>`. After an outage, only the newest 100 messages get their own event. The older ones are summed up in one `ox:catch-up` event.
-- **Wake control.** The host's gate decides whether an event wakes the agent, and ox-mcp only tags it. Each account has a `wake` setting:
-  - `all` tags every message `ox:wake`.
-  - `none` tags every message `ox:quiet`.
-  - `rules` tags a message `ox:wake` when the sender's domain (or a subdomain) is in `wakeFromDomains`, or the subject matches `wakeSubjectRegex` (case-insensitive).
+- **No filtering.** Every new message in the watched folder becomes exactly one event. ox-mcp has no wake settings. Whether an event wakes the agent is decided only by the host's gate rules, using the event's tags and text. Unmatched events get the gate's `default`, which in Connectome is `always` unless the gate config sets it otherwise.
+- **Tags.** These tag names are stable:
+  - `ox:new-mail`
+  - `ox:account:<id>`
+  - `ox:from-domain:<domain>` and `ox:from:<address>` (both lower-case, only when they are clean)
+  - `ox:has-attachments`
 
-  Gate rules then act on the tags, for example `{"match":{"source":"ox*","scope":["mcpl:push-event"],"tagsAll":["ox:new-mail","ox:wake"]},"behavior":"always"}` followed by the same match with `ox:new-mail` only and `"behavior":"defer"`. The feature set also carries a tag ontology with matching suggestions.
+  After an outage, only the newest 100 messages get their own event. The older ones are summed up in one `ox:catch-up` event.
+
+  The event text has `From:` and `Subject:` lines, so gate `filter` rules can match a regex against them. For example, `{"match":{"tagsAll":["ox:new-mail","ox:account:office"],"filter":{"type":"regex","pattern":"invoice|faktúr"}},"behavior":"always"}` followed by `{"match":{"tagsAll":["ox:new-mail","ox:account:office"]},"behavior":"defer"}`.
 - **Connection.** The watcher catches up after every (re)connect and every `pollSeconds` (default 300). That scan is also the fallback when the server has no IDLE. In that case imapflow also sends `NOOP` every 2 minutes. IDLE is restarted every 4 minutes. Connection errors back off from 1 s to 5 min with jitter. imapflow enters IDLE 15 s after the last command, so a message can take up to about 15 s to be noticed.
 - **State.** `OX_MCP_STATE_DIR/inbox-watch-<account>-<folder>.json` (mode 0600) keeps the UIDVALIDITY, the last scanned UID and any undelivered events, written atomically.
   - The first start takes a quiet baseline at UIDNEXT-1, so existing mail is not announced.
@@ -100,9 +103,6 @@ ox-mcp also speaks [MCPL](https://github.com/anima-research/mcpl) 0.5, the MCP e
 |---|---|---|
 | `enabled` | `ENABLED` | `true` (needs `transport: "imap"` and `email_read` enabled) |
 | `folder` | `FOLDER` | `INBOX` |
-| `wake` | `WAKE` | `all` |
-| `wakeFromDomains` | `WAKE_FROM_DOMAINS` (comma-separated) | none |
-| `wakeSubjectRegex` | `WAKE_SUBJECT_REGEX` | none |
 | `pollSeconds` | `POLL_SECONDS` (30–3600) | `300` |
 
 ### Mail filters
