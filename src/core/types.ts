@@ -38,6 +38,10 @@ export const TYPES = {
 
   // tools
   DailySendLimit: Symbol.for('DailySendLimit'),
+  AttachmentStore: Symbol.for('AttachmentStore'),
+  RawConfig: Symbol.for('RawConfig'),
+  WatchStatus: Symbol.for('WatchStatus'),
+  InboxWatchManager: Symbol.for('InboxWatchManager'),
   Tool: Symbol.for('Tool'),
   ToolRegistry: Symbol.for('ToolRegistry'),
 

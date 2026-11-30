@@ -5,9 +5,17 @@ import type { ImapClientFactory, SieveClientFactory, SmtpClientFactory } from '.
 import type { CalDavClientFactory, FreeBusyClientFactory } from '../calendar/calendar.module.js';
 import type { CardDavClientFactory } from '../contacts/contacts.module.js';
 import type { DailySendLimit } from '../mail/daily-send-limit.js';
+import type { AttachmentStore } from '../mail/attachments.js';
+
+/** Read-only view of the new-mail watchers for the status tool. */
+export interface WatchStatusProvider {
+  status(): unknown;
+}
 
 export interface ToolContext {
   sendLimit: DailySendLimit;
+  attachments: AttachmentStore;
+  watch: WatchStatusProvider;
   resolver: ConfigResolver;
   imap: ImapClientFactory;
   smtp: SmtpClientFactory;

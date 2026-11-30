@@ -111,6 +111,72 @@ const emailSearch: Tool = {
   },
 };
 
+const emailListAttachments: Tool = {
+  name: 'email_list_attachments',
+  title: 'List email attachments',
+  description:
+    'List the attachments of one email by UID (part id, filename, MIME type, approximate size) from its MIME structure. ' +
+    'Does not download content and does not mark the email as read.',
+  readOnly: true,
+  inputSchema: {
+    folder: z.string().default('INBOX'),
+    uid: z.number().int().positive().describe('IMAP UID of the message.'),
+    ...serverParam,
+  },
+  async execute(args, ctx) {
+    const account = ctx.resolver.getServer(args.server as string | undefined);
+    const folder = (args.folder as string) ?? 'INBOX';
+    const list = await ctx.imap.forAccount(account).listAttachments(folder, args.uid as number);
+    if (!list) return text(`No message with UID ${args.uid} in ${folder}.`);
+    return json({ folder, uid: args.uid, maxBytes: ctx.attachments.maxBytes, attachments: list });
+  },
+};
+
+const emailGetAttachment: Tool = {
+  name: 'email_get_attachment',
+  title: 'Save email attachment',
+  description:
+    'Download one attachment (by part id from email_list_attachments) into the local attachment directory and return the saved path, size and SHA-256. ' +
+    'Content is not returned unless includeText is true and the part is text of at most 32 KiB. Files over the configured size cap are refused. ' +
+    'Does not mark the email as read.',
+  readOnly: true,
+  inputSchema: {
+    folder: z.string().default('INBOX'),
+    uid: z.number().int().positive().describe('IMAP UID of the message.'),
+    partId: z.string().regex(/^\d+(\.\d+)*$/).describe('Part id from email_list_attachments, e.g. "2" or "1.2".'),
+    includeText: z.boolean().default(false).describe('Also return the content of a small text attachment.'),
+    ...serverParam,
+  },
+  async execute(args, ctx) {
+    const account = ctx.resolver.getServer(args.server as string | undefined);
+    const folder = (args.folder as string) ?? 'INBOX';
+    const uid = args.uid as number;
+    const saved = await ctx.imap.forAccount(account).withAttachment(
+      folder,
+      uid,
+      args.partId as string,
+      (info) => ctx.attachments.checkDeclaredSize(info),
+      (info, content) =>
+        ctx.attachments.save({ account: account.id, folder, uid }, info, content, {
+          includeText: (args.includeText as boolean | undefined) ?? false,
+        }),
+    );
+    return json({ folder, uid, partId: args.partId, ...saved });
+  },
+};
+
+const emailWatchStatus: Tool = {
+  name: 'email_watch_status',
+  title: 'New-mail watcher status',
+  description:
+    'Show the new-mail watcher per account: whether MCPL events are on, IDLE or polling, connection state, last scan, last seen UID, queued events and the last error.',
+  readOnly: true,
+  inputSchema: {},
+  async execute(_args, ctx) {
+    return json(ctx.watch.status());
+  },
+};
+
 // --- Writes ---
 
 const emailSend: Tool = {
@@ -439,6 +505,9 @@ export const emailTools: Tool[] = [
   emailList,
   emailRead,
   emailSearch,
+  emailListAttachments,
+  emailGetAttachment,
+  emailWatchStatus,
   emailFilterList,
   emailSend,
   emailSaveDraft,

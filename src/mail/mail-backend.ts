@@ -5,6 +5,8 @@ import type {
   SearchCriteria,
   SpecialFolderKind,
 } from './imap-client.js';
+import type { Readable } from 'node:stream';
+import type { AttachmentInfo } from './attachments.js';
 import type { OutgoingMessage, SendResult } from './smtp-client.js';
 import type { FilterRule, FilterRuleInput } from './sieve-client.js';
 
@@ -16,6 +18,14 @@ export interface MailboxClient {
   listFolders(): Promise<FolderInfo[]>;
   listMessages(folder: string, limit?: number): Promise<MessageSummary[]>;
   readMessage(folder: string, uid: number): Promise<MessageDetail | null>;
+  listAttachments(folder: string, uid: number): Promise<AttachmentInfo[] | null>;
+  withAttachment<T>(
+    folder: string,
+    uid: number,
+    partId: string,
+    check: (info: AttachmentInfo) => void,
+    sink: (info: AttachmentInfo, content: Readable) => Promise<T>,
+  ): Promise<T>;
   search(folder: string | undefined, criteria: SearchCriteria, limit?: number): Promise<MessageSummary[]>;
   setFlags(folder: string, uid: number, flags: { seen?: boolean; flagged?: boolean }): Promise<void>;
   moveMessage(folder: string, uid: number, destination: string): Promise<void>;

@@ -12,6 +12,7 @@ import { contactsModule } from './contacts/contacts.module.js';
 import { toolsModule } from './tools/tools.module.js';
 import { serverModule } from './server/server.module.js';
 import type { Env } from './config/env.js';
+import type { RawConfig } from './config/config.schema.js';
 
 export interface ContainerOptions {
   /** Config file path override (--config / OX_MCP_CONFIG); must exist if set. */
@@ -51,6 +52,10 @@ export async function buildContainer(
   const resolver = new ConfigResolver(rawConfig, env);
   resolver.validate();
   container.bind<ConfigResolver>(TYPES.ConfigResolver).toConstantValue(resolver);
+  container.bind<RawConfig>(TYPES.RawConfig).toConstantValue(rawConfig);
+  // Fail at startup, not on first use, on invalid attachment or watch settings.
+  container.get(TYPES.AttachmentStore);
+  container.get(TYPES.InboxWatchManager);
 
   return container;
 }

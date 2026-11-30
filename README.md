@@ -54,7 +54,7 @@ Tools are grouped by protocol domain. A group's tools appear only when enabled, 
 
 | Group | Read (enabled by default) | Write (disabled by default) |
 |---|---|---|
-| `email_*` (IMAP/SMTP/Sieve — `mail` section) | `email_list_folders`, `email_list`, `email_read`, `email_search`, `email_filter_list` | `email_send`, `email_save_draft`, `email_reply`, `email_reply_all`, `email_delete`, `email_move`, `email_flag`, `email_mark_read`, `email_mark_unread`, `email_mark_spam`, `email_archive`, `email_create_folder`, `email_delete_folder`, `email_filter_create`, `email_filter_update` |
+| `email_*` (IMAP/SMTP/Sieve — `mail` section) | `email_list_folders`, `email_list`, `email_read`, `email_search`, `email_list_attachments`, `email_get_attachment`, `email_watch_status`, `email_filter_list` | `email_send`, `email_save_draft`, `email_reply`, `email_reply_all`, `email_delete`, `email_move`, `email_flag`, `email_mark_read`, `email_mark_unread`, `email_mark_spam`, `email_archive`, `email_create_folder`, `email_delete_folder`, `email_filter_create`, `email_filter_update` |
 | `calendar_*` (CalDAV — `calDav` section) | `calendar_list`, `calendar_list_events`, `calendar_free_busy` | `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`, `calendar_accept_event`, `calendar_decline_event`, `calendar_tentative_event` |
 | `contact_*` (CardDAV — `cardDav` section) | `contact_list`, `contact_find` | `contact_create` |
 | meta | `list_servers` (always on) | — |
@@ -65,6 +65,45 @@ Tools are grouped by protocol domain. A group's tools appear only when enabled, 
 - `email_reply` / `email_reply_all` preserve threading (`In-Reply-To`/`References`) and exclude your own address from reply-all recipients.
 - The three RSVP tools (`calendar_accept_event` / `calendar_decline_event` / `calendar_tentative_event`) share **one** feature flag: `respondEvent` (calDav section). They rewrite your `PARTSTAT` on the invitation; the server notifies the organizer.
 - `contact_find` searches contacts **server-side** (CardDAV `addressbook-query`, RFC 6352) with automatic fallback to client-side filtering; `fields` narrows the match to `name`/`email`/`phone`/`org` (default name + email). Handy for resolving a name to an email before `calendar_free_busy`. `contact_list` is plain enumeration.
+
+### Attachments
+
+`email_list_attachments {uid, folder?}` reads the message's MIME structure (no content) and lists each attachment's `partId`, `filename`, `mimeType`, approximate decoded `size` and server `encodedSize`. `email_get_attachment {uid, partId, folder?, includeText?}` saves one part and returns its path, size and SHA-256. Both open the folder read-only (IMAP `EXAMINE`) and fetch with `BODY.PEEK`, so they never mark mail as read. They count as read tools.
+
+- Files go to `OX_MCP_ATTACHMENT_DIR/<account>/<folder>/<uid>/<name>` (default `~/.ox-mcp/attachments`), directories `0700` and files `0600`. Each path part is sanitized: path separators, `.`/`..`, control and bidi characters, leading dots and Windows-reserved names are removed, and names are cut to 180 bytes, keeping the extension. Writes go through an exclusive temp file opened with `O_NOFOLLOW`, and a symlinked directory below the attachment directory is refused.
+- `OX_MCP_ATTACHMENT_MAX_BYTES` (default 26214400, 25 MiB) caps one attachment. A part whose declared size is over the cap is not fetched, and a download that exceeds it mid-stream is stopped and removed.
+- The tool result never contains file content, except with `includeText: true` for a text part of at most 32 KiB.
+- Attachments need `transport: "imap"`; on `ox-api` both tools return an error.
+
+### New-mail events (MCPL)
+
+ox-mcp also speaks [MCPL](https://github.com/anima-research/mcpl) 0.5, the MCP extension used by Connectome. When the client's `initialize` includes `capabilities.experimental.mcpl`, ox-mcp advertises the `ox.inbox` feature set (`uses: ["pushEvents"]`). Once the host grants it in `featureSets/update`, each watched mailbox gets its own read-only IMAP connection that waits with IDLE and sends one `push/event` per new message. With a plain MCP client, ox-mcp does none of this and behaves as before.
+
+- **Event content.** An event carries `account`, `mailbox`, `folder`, `uid`, `uidValidity`, `from`, `subject`, `date`, `size`, `hasAttachments` and `attachmentCount` in `origin`, plus a short text. It never includes the body. Its `eventId` is `ox:<account>:<folder>:<uidvalidity>:<uid>`, so the host drops duplicates.
+- **Tags.** `ox:new-mail`, `ox:wake` or `ox:quiet`, `ox:account:<id>`, `ox:has-attachments`, and `ox:from-domain:<domain>`. After an outage, only the newest 100 messages get their own event. The older ones are summed up in one `ox:catch-up` event.
+- **Wake control.** The host's gate decides whether an event wakes the agent, and ox-mcp only tags it. Each account has a `wake` setting:
+  - `all` tags every message `ox:wake`.
+  - `none` tags every message `ox:quiet`.
+  - `rules` tags a message `ox:wake` when the sender's domain (or a subdomain) is in `wakeFromDomains`, or the subject matches `wakeSubjectRegex` (case-insensitive).
+
+  Gate rules then act on the tags, for example `{"match":{"source":"ox*","scope":["mcpl:push-event"],"tagsAll":["ox:new-mail","ox:wake"]},"behavior":"always"}` followed by the same match with `ox:new-mail` only and `"behavior":"defer"`. The feature set also carries a tag ontology with matching suggestions.
+- **Connection.** The watcher catches up after every (re)connect and every `pollSeconds` (default 300). That scan is also the fallback when the server has no IDLE. In that case imapflow also sends `NOOP` every 2 minutes. IDLE is restarted every 4 minutes. Connection errors back off from 1 s to 5 min with jitter. imapflow enters IDLE 15 s after the last command, so a message can take up to about 15 s to be noticed.
+- **State.** `OX_MCP_STATE_DIR/inbox-watch-<account>-<folder>.json` (mode 0600) keeps the UIDVALIDITY, the last scanned UID and any undelivered events, written atomically.
+  - The first start takes a quiet baseline at UIDNEXT-1, so existing mail is not announced.
+  - A restart resumes from the stored UID and does not replay mail.
+  - A UIDVALIDITY change takes a new quiet baseline and keeps events already queued.
+  - Undelivered events are retried in order with the same id. Events older than 7 days are dropped from the queue.
+- **Status.** `email_watch_status` shows per account the mode (`idle`, `poll`, `backoff`, `stopped`), last scan, last UID, queue size and last error. It shows no message content.
+- **Why events and not a channel.** MCPL channels are for conversations: the host can publish replies into them. Mail replies must go through `email_send`/`email_reply` and their send limit, and a read-only mailbox must have no reply path at all. Push events also get duplicate detection by `eventId`, which channel messages don't.
+
+| Setting (config `servers.<id>.mail.watch.*`) | Env (`OX_MCP_<ID>_MAIL_WATCH_*` > `OX_MCP_MAIL_WATCH_*`) | Default |
+|---|---|---|
+| `enabled` | `ENABLED` | `true` (needs `transport: "imap"` and `email_read` enabled) |
+| `folder` | `FOLDER` | `INBOX` |
+| `wake` | `WAKE` | `all` |
+| `wakeFromDomains` | `WAKE_FROM_DOMAINS` (comma-separated) | none |
+| `wakeSubjectRegex` | `WAKE_SUBJECT_REGEX` | none |
+| `pollSeconds` | `POLL_SECONDS` (30–3600) | `300` |
 
 ### Mail filters
 
@@ -215,6 +254,8 @@ npm test             # vitest
 npm run test:coverage
 npm run build        # bundle to dist/ (tsup)
 ```
+
+`test/integration/imap-server.test.ts` runs against a real IMAP server with IDLE when `OX_MCP_IT_IMAP=host:port`, `OX_MCP_IT_USER` and `OX_MCP_IT_PASS` name a disposable mailbox reachable without TLS. It appends test messages and never sends mail. It was run against Dovecot 2.4.
 
 ## License
 
